@@ -1,0 +1,166 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{microtype}
+\usepackage{balance}
+
+\clubpenalty=10000
+\widowpenalty=10000
+\displaywidowpenalty=10000
+
+\lstset{
+  basicstyle=\ttfamily\tiny,
+  breaklines=true,
+  columns=flexible,
+  frame=single,
+  framerule=0.4pt,
+  rulecolor=\color{gray!50},
+  backgroundcolor=\color{gray!8},
+  xleftmargin=3pt,
+  xrightmargin=3pt,
+  aboveskip=3pt,
+  belowskip=3pt
+}
+
+\title{An Audit of Level Calibration, EMA Smoothing, and Narrative Sensitivity in LLM Crisis Simulators}
+
+\author{\IEEEauthorblockN{Yazan Badarneh}
+\IEEEauthorblockA{Independent Researcher, Amman, Jordan\\
+Email: [info@yznbadarneh.com]\\
+ORCID: [0009-0004-9297-4933]}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Large Language Model (LLM)-driven simulations are increasingly proposed for ex-ante crisis evaluation, yet apparent out-of-sample (OOS) accuracy can mask severe methodological artifacts. We conduct a 10-seed audit across two scales of an open-weights family (\texttt{Qwen2.5-3B-Instruct} and \texttt{Qwen2.5-7B-Instruct}, 4-bit NF4, 1,920 calls across 80 simulation runs) on Jordan's eight-quarter COVID-19 unemployment series (Q1 2020--Q4 2021). Using contemporaneous, non-retrospective shock narratives, a Reason-First JSON schema, and explicit generation controls (\texttt{top\_p=1.0}, \texttt{top\_k=0}, \texttt{repetition\_penalty=1.0}), we benchmark against 1-Step Persistence ($0.60\text{ pp}$), Open-Loop Persistence ($0.82\text{ pp}$), AR(1) ($0.77/1.31\text{ pp}$), \texttt{shuffled+EMA}, \texttt{constant+EMA}, and Smoothed ABM ($3.04\text{ pp}$). Direct pretraining probes confirm neither model memorized Jordan's quarterly rates or trajectory shape. Deconfounded controls yield four findings: (1) directly applying offline EMA to stateless \texttt{hybrid\_base} outputs slashes OOS error across all 10 paired runs in both 3B ($-0.442 \pm 0.060\text{ pp}$, paired $p=2.22\times 10^{-8}$) and 7B ($-0.502 \pm 0.066\text{ pp}$, $p=1.66\times 10^{-8}$), while Welch-TOST (post-hoc margin $\Delta = \pm 0.15\text{ pp}$, 90\% CI) establishes equivalence between \texttt{full\_stateful} and offline \texttt{EMA\_on\_hybrid} in both 3B ($\text{diff}=-0.034 \pm 0.074\text{ pp}$, $p=0.0072$) and 7B ($\text{diff}=0.006 \pm 0.108\text{ pp}$, $p=0.0168$), though both fail at $\Delta = \pm 0.10\text{ pp}$ ($p=0.0706, 0.0754$); (2) shock-order sensitivity is absent before smoothing, detectable in 3B after EMA (\texttt{EMA\_on\_hybrid} $0.69$ vs.\ \texttt{shuffled+EMA} $0.95\text{ pp}$, Mann--Whitney $p=0.0018$, uncorrected), and non-significant in 7B ($0.84$ vs.\ $1.02\text{ pp}$, $p=0.1923$); (3) in 7B, a smoothed constant baseline (\texttt{constant+EMA}: $0.74\text{ pp}$) outperforms \texttt{full\_stateful} ($0.85\text{ pp}$), showing 7B adds no OOS value over a level-matched constant with EMA; and (4) scaling sensitivity forms a U-shaped curve governed by level alignment around \texttt{scaling=10}.
+\end{abstract}
+
+\begin{IEEEkeywords}
+LLM-based Multi-Agent Simulation, Methodological Audit, Welch-TOST, Level Calibration, EMA Smoothing, Jordan.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Evaluating the socio-economic consequences of systemic crises requires models that capture labor-market fragility and multi-quarter dynamics. Traditional forecasting relies on econometric models or rule-based Agent-Based Models (ABMs) \cite{capobianco2021}, while recent LLM-driven frameworks—building on generative social agents \cite{park2023}—promise natural-language reasoning over policy shocks \cite{mdpi2026,arxiv2026}.
+
+However, evaluating LLM crisis simulators without strict deconfounding controls creates a high risk of false-positive validation. Specifically, three artifacts can distort out-of-sample conclusions: (1) omitting fair baselines such as Open-Loop Persistence or \texttt{constant+EMA}; (2) attributing multi-quarter error reduction to ``LLM statefulness'' without testing Welch-TOST equivalence against offline Exponential Moving Average (EMA) smoothing; and (3) comparing unsmoothed shuffled-shock arms against smoothed stateful arms, or ignoring U-shaped scaling-factor level calibration.
+
+In this audit, we test open-weights LLM simulators across Jordan's eight-quarter COVID-19 labor shock (2020--2021), where official unemployment rose from $19.2\%$ (2019) to $25.0\%$ in Q1 2021 before easing to $23.3\%$ in Q4 2021 \cite{pmc8492097,dosq42020,dosq3_2021,dosq4_2021}. Using matched 10-seed controls, Welch-TOST equivalence testing, directional accuracy benchmarks, and scaling sensitivity sweeps, we separate genuine signal from smoothing and level-calibration artifacts.
+
+\section{Related Work}
+Computational crisis modeling spans Classical ABMs and Markov-decision simulators \cite{capobianco2021}, generative agent memory architectures \cite{park2023}, and LLM-driven Perception-Deliberation-Action (PDA) frameworks \cite{mdpi2026}. Counterfactual evaluation studies emphasize that narrative plausibility in LLM simulations does not establish causal validity without strict out-of-sample auditing \cite{arxiv2026}. Recent financial and economic forecasting literature further demonstrates that LLMs can exhibit substantial lookahead bias when evaluated on pre-cutoff data or retrospective text \cite{gao2026,lookahead2026}.
+
+In Jordan, empirical studies by the UN, World Bank, and ILO/OECD/UNDP document the acute vulnerability of the $53.5\%$ informal workforce and constrained sovereign fiscal space near $100\%$ debt-to-GDP during the 2020 Defense Orders \cite{pmc8492097,unjordan2021,oecd_ilo2024,wb_msme2021}. We extend this literature with a deconfounded 10-seed audit.
+
+\section{Data, Lookahead Audit \& Fair Baselines}
+\begin{itemize}
+    \item \textbf{Eight-Quarter Unemployment Series (2020--2021):} Official Department of Statistics (DOS) quarterly household labor-force survey series ($\approx 16{,}000$ families): Q1 2020 ($19.3\%$), Q2 2020 ($23.0\%$), Q3 2020 ($23.9\%$), Q4 2020 ($24.7\%$), Q1 2021 ($25.0\%$), Q2 2021 ($24.8\%$), Q3 2021 ($23.2\%$), and Q4 2021 ($23.3\%$) \cite{pmc8492097,dosq42020,dosq2_2021,dosq3_2021,dosq4_2021}. While $\alpha=0.4$ and scaling $=10.0$ were carried from earlier exploration, prompts were refined to remove retrospective wording and template-copying before this final 10-seed run (noted as a forking-paths disclosure).
+    \item \textbf{Expanded Lookahead Probes:} Asking \texttt{Qwen2.5-3B} and \texttt{Qwen2.5-7B} directly for exact 2020--2021 DOS rates and whether unemployment peaked in Q1 2021 and dropped in Q3 2021 yielded explicit refusals and ``Unknown'' responses from both models (logged in \texttt{lookahead\_probe\_logs.json}).
+    \item \textbf{Stylized Labor-Force Cohort Weights:} Three macro-cohorts summing to $1.00$ are anchored to World Bank and ILO/OECD/UNDP benchmarks: \textit{Public Formal} ($w_1 = 0.232$, 2016 World Bank share $23.19\%$ \cite{worldbank_pub}, $1.5$ months savings), \textit{Informal Labor} ($w_3 = 0.535$, 2020 ILO/OECD share $53.5\%$ \cite{oecd_ilo2024}, $0.2$ months savings), and \textit{Private Formal} ($w_2 = 0.233$, residual formal private share, $1.2$ months savings).
+    \item \textbf{Fair Econometric \& Mathematical Baselines:} Because LLM arms run open-loop across Q4 2020--Q4 2021, we evaluate: (1) \textit{1-Step Persistence} ($0.60\text{ pp}$); (2) \textit{Open-Loop Persistence} (freezing Q3 2020 $= 23.9\%$: $0.82\text{ pp}$); (3) \textit{Post-Hoc Constant} ($24.5\%$: $0.70\text{ pp}$, ex-post reference only); (4) \textit{AR(1)} fit strictly on $[19.2, 19.3, 23.0, 23.9]$ ($\hat{U}_t = 6.637 + 0.753 U_{t-1}$, $0.77\text{ pp}$ 1-step / $1.31\text{ pp}$ multi-step); (5) \textit{Classical ABM} ($3.26\text{ pp}$) / \textit{Smoothed ABM} ($3.04\text{ pp}$); and (6) \textit{Constant+EMA} (applying $\alpha=0.4$ EMA to each model's in-sample Q1--Q3 mean: $1.11\text{ pp}$ in 3B; $0.74\text{ pp}$ in 7B).
+\end{itemize}
+
+\section{Methodology: Deconfounded 10-Seed Design}
+Preliminary runs with concrete example floats (e.g., \texttt{0.45}) induced template-copying collapse ($\text{MAE}=1.54/1.49 \pm 0.00$). We enforce a \textbf{Reason-First JSON} schema (\texttt{\{"reason": "<1 short sentence>", "layoff\_or\_income\_loss\_prob": <float>, "basic\_needs\_stress\_prob": <float>\}}) on \texttt{Qwen/Qwen2.5-3B-Instruct} and \texttt{Qwen/Qwen2.5-7B-Instruct} (4-bit NF4, \texttt{torch 2.14.1+cu130}, \texttt{transformers 5.24.0}, \texttt{bitsandbytes 0.50.2}, \texttt{do\_sample=True}, $T=0.4$, \texttt{top\_p=1.0}, \texttt{top\_k=0}, \texttt{repetition\_penalty=1.0}, \texttt{max\_new\_tokens=180}, 10 seeds $42\text{--}51$). Confidence intervals use $t_{0.975,9} = 2.262$ (capturing seed-sampling variance only). Because prompts differ across conditions, equivalence between \texttt{full\_stateful} and offline \texttt{EMA\_on\_hybrid} is tested via two-sample Welch-TOST with 90\% CIs at post-hoc margins $\Delta = \pm 0.15\text{ pp}$ and $\Delta = \pm 0.10\text{ pp}$. All statistical tests are uncorrected for multiple comparisons. Beyond the four GPU arms (\texttt{naive}, \texttt{hybrid\_base}, \texttt{shuffled\_shock}, \texttt{full\_stateful}), we compute \texttt{EMA\_on\_hybrid}, \texttt{shuffled+EMA}, and \texttt{constant+EMA} offline.
+
+\section{Results}
+
+\begin{table}[t!]
+\centering
+\caption{10-Seed Audit Against Fair Baselines, Matched Shuffled+EMA, Constant+EMA \& Offline EMA ($t(9)$ 95\% CI)}
+\label{tab:audit_v3}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcc}
+\toprule
+\textbf{Model / Arm / Baseline} & \textbf{Full 8Q MAE (pp)} & \textbf{OOS 5Q MAE (pp)*} \\
+\midrule
+Persistence (1-Step Actual, upper bound) & --- & 0.60 \\
+Constant Level ($24.5\%$, ex-post reference) & --- & 0.70 \\
+AR(1) 1-Step-Ahead (fit Q1--Q3 2020) & --- & 0.77 \\
+\textbf{Persistence (Open-Loop $23.9\%$, fair)} & --- & \textbf{0.82} \\
+AR(1) Multi-Step (fit Q1--Q3 2020) & --- & 1.31 \\
+Classical ABM / Smoothed ABM ($\alpha=0.4$) & 2.60 / 2.31 & 3.26 / 3.04 \\
+\midrule
+\texttt{Qwen2.5-3B} \texttt{naive} & 2.11 & 1.07 $\pm$ 0.16 \\
+\texttt{Qwen2.5-3B} \texttt{hybrid\_base} & 1.96 & 1.13 $\pm$ 0.10 \\
+\texttt{Qwen2.5-3B} \texttt{shuffled\_shock} (no EMA) & 1.85 & 1.40 $\pm$ 0.28 \\
+\texttt{Qwen2.5-3B} \texttt{shuffled+EMA} / \texttt{constant+EMA} & --- & 0.95 $\pm$ 0.19 / 1.11 \\
+\texttt{Qwen2.5-3B} \texttt{full\_stateful} & \textbf{1.73} & \textbf{0.65 $\pm$ 0.06} \\
+\texttt{Qwen2.5-3B} \texttt{EMA\_on\_hybrid} (offline) & --- & \textbf{0.69 $\pm$ 0.07} \\
+\midrule
+\texttt{Qwen2.5-7B} \texttt{naive} & 2.12 & 1.74 $\pm$ 0.09 \\
+\texttt{Qwen2.5-7B} \texttt{hybrid\_base} & 1.92 & 1.34 $\pm$ 0.11 \\
+\texttt{Qwen2.5-7B} \texttt{shuffled\_shock} (no EMA) & 1.71 & 1.48 $\pm$ 0.28 \\
+\texttt{Qwen2.5-7B} \texttt{shuffled+EMA} / \texttt{constant+EMA} & --- & 1.02 $\pm$ 0.26 / \textbf{0.74} \\
+\texttt{Qwen2.5-7B} \texttt{full\_stateful} & \textbf{1.67} & 0.85 $\pm$ 0.10 \\
+\texttt{Qwen2.5-7B} \texttt{EMA\_on\_hybrid} (offline) & --- & 0.84 $\pm$ 0.10 \\
+\bottomrule
+\multicolumn{3}{l}{\footnotesize *OOS 5Q covers Q4 2020--Q4 2021. CIs use $t_{0.975,9}=2.262$ across 10 seeds (uncorrected).}
+\end{tabular}%
+}
+\end{table}
+
+\begin{figure}[t!]
+\centering
+\includegraphics[width=\columnwidth]{trajectory_plot.png}
+\caption{Quarter-by-quarter mean trajectories of \texttt{full\_stateful} (10 seeds) vs.\ official DOS ground truth (2020--2021).}
+\label{fig:trajectory}
+\end{figure}
+
+Table~\ref{tab:audit_v3} and Figure~\ref{fig:trajectory} reveal four empirical findings:
+\begin{enumerate}
+    \item \textbf{Direct Causal Effect of EMA \& Welch-TOST Equivalence:} Directly applying offline $\alpha=0.4$ EMA to stateless \texttt{hybrid\_base} outputs reduces OOS MAE in 10/10 paired runs by $-0.442 \pm 0.060\text{ pp}$ in 3B (paired $t$-test $p = 2.22 \times 10^{-8}$, Wilcoxon $p = 0.00098$) and by $-0.502 \pm 0.066\text{ pp}$ in 7B ($p = 1.66 \times 10^{-8}$, Wilcoxon $p = 0.00098$).  Using 90\% CIs, Welch-TOST establishes equivalence between \texttt{full\_stateful} and offline \texttt{EMA\_on\_hybrid} at post-hoc $\Delta = \pm 0.15\text{ pp}$ in both \texttt{Qwen2.5-3B} ($\text{diff}=-0.034 \pm 0.074\text{ pp}$, $p = 0.0072$) and \texttt{Qwen2.5-7B} ($\text{diff}=0.006 \pm 0.108\text{ pp}$, $p = 0.0168$), though neither passes a tighter $\Delta = \pm 0.10\text{ pp}$ margin ($p = 0.0706$ and $0.0754$). Moreover, in 7B, \texttt{constant+EMA} ($0.74\text{ pp}$) outperforms \texttt{full\_stateful} ($0.85\text{ pp}$).
+    \item \textbf{Noise-Masked Narrative Sensitivity:} Before smoothing, \texttt{shuffled\_shock} vs.\ \texttt{hybrid\_base} differences are non-significant ($0.270 \pm 0.302\text{ pp}$ in 3B; $0.132 \pm 0.277\text{ pp}$ in 7B). After EMA denoising, however, \texttt{EMA\_on\_hybrid} outperforms \texttt{shuffled+EMA} in 3B ($0.69$ vs.\ $0.95\text{ pp}$, Mann--Whitney $p = 0.0018$, uncorrected), while remaining non-significant in 7B ($0.84$ vs.\ $1.02\text{ pp}$, $p = 0.1923$).
+    \item \textbf{Directional Accuracy vs.\ Weak Rank Correlation:} Across 7 quarterly transitions, \texttt{full\_stateful} achieves $68.6 \pm 8.1\%$ directional accuracy in 3B and $75.7 \pm 6.9\%$ in 7B (matching \texttt{EMA\_on\_hybrid}: $64.3 \pm 8.7\%$ and $74.3 \pm 8.1\%$), above \texttt{shuffled+EMA} ($57.1 \pm 16.0\%$ in 3B; $57.1 \pm 11.8\%$ in 7B, near $50\%$ chance). However, 8Q correlations are negative ($r=-0.16, \rho=-0.18$ in 3B; $r=-0.07, \rho=-0.03$ in 7B) due to a $+6\text{ pp}$ Q1 2020 over-prediction (potentially amplified by prompting ``Defense Law activated late March''), and excluding Q1 yields only weak rank correlation ($\rho_{\text{noQ1}} = -0.04$ in 3B; $+0.11$ in 7B).
+    \item \textbf{U-Shaped Scaling Sensitivity:} Rescaling $U_t = 19.2 + s \cdot \sum w_i p_{i,t}^{\text{loss}}$ across $s \in \{6, 8, 10, 12\}$ produces a U-shaped error curve: 3B OOS MAE shifts from $1.84$ ($s=6$) to $0.79$ ($s=8$), $0.65$ ($s=10$), and $1.46\text{ pp}$ ($s=12$), and 7B from $2.40$ ($s=6$) to $1.54$ ($s=8$), $0.85$ ($s=10$), and $0.99\text{ pp}$ ($s=12$). This warns that OOS success hinges on \texttt{scaling=10} carried from prior exploration where the predicted level intersects the realized OOS band.
+\end{enumerate}
+
+\section{Conclusion \& Limitations}
+Our 10-seed audit demonstrates via Welch-TOST ($p \le 0.0168$ at $\Delta = 0.15\text{ pp}$) that external EMA smoothing drives multi-quarter error reductions, while U-shaped scaling sensitivity confirms that OOS accuracy hinges on level-calibrated scaling ($s=10$). Crucially, in \texttt{Qwen2.5-7B}, a smoothed constant baseline ($0.74\text{ pp}$) outperforms \texttt{full\_stateful} ($0.85\text{ pp}$), showing 7B adds no OOS value over a level-matched constant with EMA, whereas 3B shows detectable narrative sensitivity only after EMA denoising ($p=0.0018$). Limitations include one national shock (8 points), stylized 2016/2020 weights, and fixed $\alpha=0.4$.
+
+\appendix
+\section{Reproducibility: Prompts, Logs \& Code Availability}
+\textbf{Code \& Data Availability:} Full scripts (\texttt{run\_jordan\_llm\_audit.py}, \texttt{offline\_deep\_analysis.py}), raw per-call logs (\texttt{audit\_v3\_raw\_calls.csv}), quarterly predictions (\texttt{audit\_v3\_quarterly.csv}), and lookahead probe logs (\texttt{lookahead\_probe\_logs.json}) are archived at \texttt{[INSERT ZENODO/GITHUB URL]}.
+
+\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[title={\textbf{A.1 Reason-First Schema \& Contemporaneous Shocks}}]
+SCHEMA: Respond ONLY with valid JSON: {"reason": "<1 short sentence>", "layoff_or_income_loss_prob": <float 0.0-1.0>, "basic_needs_stress_prob": <float 0.0-1.0>}
+
+CONTEMPORANEOUS SHOCKS (SHOCKS_CONTEMP):
+- Q1_2020: COVID-19 cases reach 69 in March. Defense Law activated late March. Inbound air travel restricted.
+- Q2_2020: Total nationwide curfew and Defense Orders active. Non-essential businesses closed. Borders and airports closed.
+- Q3_2020: Phased business reopening with health restrictions. Central Bank JD 500M SME loan facility active. Borders remain restricted.
+- Q4_2020: Rising daily COVID-19 cases; weekend curfews and evening hour limits enforced. International tourism remains closed.
+- Q1_2021: High daily caseloads; Friday curfews and extended evening curfews enforced. Indoor dining and events restricted.
+- Q2_2021: Vaccination rollout ongoing; gradual easing of weekend curfews and partial reopening of schools and services.
+- Q3_2021: Domestic movement restrictions lifted; in-person schooling resumes; regional border travel partially reopened.
+- Q4_2021: Full domestic economic activity open; international travel operating under health protocols; global supply-chain inflation rising.
+\end{lstlisting}
+\end{minipage}
+
+\balance
+\begin{thebibliography}{15}
+\setlength{\itemsep}{2pt}
+\bibitem{park2023} J. S. Park et al., ``Generative Agents: Interactive Simulacra of Human Behavior,'' \textit{ACM UIST}, 2023. [https://arxiv.org/abs/2304.03442]
+\bibitem{mdpi2026} ``An LLM-Driven Multi-Agent Simulation Framework for Coupled Epidemic--Economic Dynamics,'' \textit{Information} (MDPI), vol. 17, no. 3, p. 259, Mar. 2026. \url{https://www.mdpi.com/2078-2489/17/3/259}
+\bibitem{capobianco2021} R. Capobianco et al., ``Agent-Based Markov Modeling for Improved COVID-19 Mitigation Policies,'' \textit{JAIR}, 2021. \url{https://ai.sony/publications/agent-based-markov-modeling-for-improved-covid-19-mitigation-policies}
+\bibitem{arxiv2026} ``From Plausible to Causal: Counterfactual Semantics for Policy Evaluation in Simulated Online Communities,'' \textit{arXiv preprint}, Apr. 2026. \url{https://arxiv.org/html/2604.03920v1}
+\bibitem{gao2026} Z. Gao, W. Jiang, and Y. Yan, ``Detecting Lookahead Bias in LLM Forecasts,'' \textit{arXiv:2512.23847v2}, Jun. 2026. [https://arxiv.org/abs/2512.23847]
+\bibitem{lookahead2026} ``Lookahead Bias in Large Language Models: Measurement and Mitigation,'' \textit{arXiv:2612.05165v1}, Dec. 2026. [https://arxiv.org/html/2612.05165v1]
+\bibitem{pmc8492097} ``Jordan's Public Policy Response to COVID-19 Pandemic: Insight and Policy Analysis,'' \textit{PMC8492097}, 2021. \url{https://pmc.ncbi.nlm.nih.gov/articles/PMC8492097/}
+\bibitem{unjordan2021} United Nations in Jordan, ``Socio-Economic Framework for COVID-19 Response in Jordan,'' Jan. 2021. \url{https://jordan.un.org/en/download/69584/129791}
+\bibitem{dosq42020} Department of Statistics (DOS) Jordan, ``24.7\% Unemployment Rate during Q4 2020,'' Mar. 2021. \url{https://dosweb.dos.gov.jo/unemp_q42020/}
+\bibitem{dosq2_2021} Jordan Times / DOS, ``Unemployment Rate Reaches 24.8\% in Q2 2021 (down 0.2\% from Q1 2021 25.0\%),'' Oct. 2021. \url{https://jordantimes.com/news/local/unemployment-rate-reaches-248-q2-2021-%E2%80%94-dos}
+\bibitem{dosq3_2021} DOS Jordan, ``23.2\% Unemployment Rate during Q3 2021,'' Dec. 2021. \url{http://dos.gov.jo/dos_home_e/main/archive/Unemp/2021/Q3_2021.pdf}
+\bibitem{dosq4_2021} DOS Jordan, ``23.3\% Unemployment Rate during Q4 2021,'' Mar. 2022. \url{http://dos.gov.jo/dos_home_e/main/archive/Unemp/2021/Q4_2021.pdf}
+\bibitem{oecd_ilo2024} OECD/ILO/UNDP, ``Informality and Structural Transformation in Egypt, Iraq and Jordan (53.5\% informal employment in 2020),'' Jun. 2024. \url{https://www.oecd.org/en/publications/informality-and-structural-transformation-in-egypt-iraq-and-jordan_efb16d0b-en/full-report/component-8.html}
+\bibitem{worldbank_pub} World Bank, ``Jordan Country Data \& Public Sector Employment Benchmarks (2016: 23.19\%),'' \url{https://data.worldbank.org/country/jordan}
+\bibitem{wb_msme2021} World Bank, ``Jordan MSME Development Project for Inclusive Growth,'' Nov. 2021. \url{https://documents1.worldbank.org/curated/en/559311638847774710/pdf/Jordan-Micro-Small-and-Medium-Enterprises-MSME-Development-Project-for-Inclusive-Growth-Project.pdf}
+\end{thebibliography}
+
+\end{document}
