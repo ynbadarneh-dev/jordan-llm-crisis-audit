@@ -1,0 +1,39 @@
+== 1. Offline EMA on hybrid_base vs hybrid_base (paired, per seed) ==
+Qwen2.5-3B: mean diff -0.442 +/- 0.060 pp | improved in 10/10 seeds
+   paired t  : two-sided p=4.43e-08 | one-sided p=2.22e-08
+   Wilcoxon  : two-sided exact p=0.00195 | one-sided p=0.00098
+   (with n=10 the smallest attainable two-sided exact Wilcoxon p is 2/1024 = 0.00195)
+Qwen2.5-7B: mean diff -0.502 +/- 0.066 pp | improved in 10/10 seeds
+   paired t  : two-sided p=3.32e-08 | one-sided p=1.66e-08
+   Wilcoxon  : two-sided exact p=0.00195 | one-sided p=0.00098
+   (with n=10 the smallest attainable two-sided exact Wilcoxon p is 2/1024 = 0.00195)
+
+== 2. EMA_on_hybrid vs shuffled+EMA and shuffled vs hybrid (Mann-Whitney) ==
+Qwen2.5-3B: EMA_on_hybrid 0.69 vs shuffled+EMA 0.95 | MW one-sided p=0.0018, two-sided p=0.0036
+   no EMA: shuffled - hybrid = 0.270 pp, MW two-sided p=0.1620
+Qwen2.5-7B: EMA_on_hybrid 0.84 vs shuffled+EMA 1.02 | MW one-sided p=0.1923, two-sided p=0.3847
+   no EMA: shuffled - hybrid = 0.132 pp, MW two-sided p=0.6232
+
+== 3. Constant baseline: EMA of a constant is the constant; sensitivity to the chosen level ==
+ema([c]*8) == [c]*8 -> True
+Qwen2.5-3B: level from hybrid_base Q1-Q3 mean = 25.31 -> MAE 1.11 | per-seed 1.15 +/- 0.19 | level from full_stateful Q1-Q3 mean = 25.58 -> MAE 1.38 | full_stateful 0.65 +/- 0.06
+Qwen2.5-7B: level from hybrid_base Q1-Q3 mean = 24.90 -> MAE 0.74 | per-seed 0.76 +/- 0.06 | level from full_stateful Q1-Q3 mean = 25.11 -> MAE 0.91 | full_stateful 0.85 +/- 0.10
+
+== 4. Correlations on 8 quarters (full_stateful, per-seed means) ==
+Qwen2.5-3B: r=-0.16 rho=-0.18 rho_noQ1=-0.04 | mean Q1-2020 error = +6.14 pp
+Qwen2.5-7B: r=-0.07 rho=-0.03 rho_noQ1=0.11 | mean Q1-2020 error = +5.61 pp
+
+== 5. Scaling sweep (OFFLINE linear rescale of full_stateful; prompts are NOT re-run) ==
+Qwen2.5-3B {6: 1.84, 8: 0.79, 10: 0.65, 12: 1.46}
+Qwen2.5-7B {6: 2.4, 8: 1.54, 10: 0.85, 12: 0.99}
+
+== 6. Directional accuracy vs trivial 'always up' baseline (7 transitions) ==
+true directions: [1, 1, 1, 1, -1, -1, 1] | always-up accuracy = 71.4%
+binomial test 5/7 vs 0.5 (one-sided): p=0.227
+Qwen2.5-3B hybrid_base: 55.7 +/- 5.8%
+Qwen2.5-3B full_stateful: 68.6 +/- 8.1%
+Qwen2.5-7B hybrid_base: 71.4 +/- 9.6%
+Qwen2.5-7B full_stateful: 75.7 +/- 6.9%
+
+== 7. Classical ABM baselines (scale 10, weights Public/Private/Informal) ==
+Classical ABM: 8Q MAE 2.60, pseudo-OOS 3.26 | Smoothed: 8Q 2.31, pseudo-OOS 3.05
